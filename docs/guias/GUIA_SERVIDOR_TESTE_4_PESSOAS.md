@@ -2,6 +2,8 @@
 
 Roteiro preparado em 18/09/2026 para a implementação atual. O servidor remoto ainda precisa ser configurado por você; este documento não representa uma implantação já executada.
 
+Para novas releases, prefira o fluxo assinado descrito em [entrega e deploy](../operations/delivery-and-deployment.md). Este guia conserva os passos explícitos do laboratório, mas binários não devem mais ser commitados nem copiados manualmente para `hive_instance`.
+
 Servidor recém-criado? Comece por [instalar os requisitos no Ubuntu 24.04](PREPARAR_SERVIDOR_UBUNTU_24_04.md) e depois retome este guia na seção 4.
 
 Já configurou o primeiro participante? Use o [guia de adicionar uma pessoa dentro do servidor](ADICIONAR_PESSOA_NO_SERVIDOR.md) para cadastrar o próximo acesso.
@@ -548,7 +550,7 @@ Para um **novo arquivo** e **novo destino**, a opção `--ingest` adicionada ao 
 
 Formatos ativos: MD, TXT, JSON, JSONL/NDJSON, CSV e TSV. PDF, Office, imagens e áudio ainda precisam de extração externa. O padrão é 5 MiB por arquivo e 1.000 chunks; o envelope convertido também precisa caber no limite. Arquivos sem classificação reconhecida podem ser indexados como `unknown`, mas não aparecem na busca. O `convert --classification=internal` resolve essa classificação para o exemplo.
 
-O programa sintético permanece com escopo `unknown`. Isso permite o teste de memória, sem conceder autorização sobre ativos. Para programas reais, uma pessoa responsável por programa deve preparar, revisar e aprovar `scope.json` pelo [procedimento de escopo](docs/spec/contracts/scope-manifest.md).
+O programa sintético permanece com escopo `unknown`. Isso permite o teste de memória, sem conceder autorização sobre ativos. Para programas reais, uma pessoa responsável por programa deve preparar, revisar e aprovar `scope.json` pelo [procedimento de escopo](../spec/contracts/scope-manifest.md).
 
 ## 13. Conectar uma instância MCP em cada cliente
 
@@ -603,7 +605,7 @@ Repita as seções 6, 9, 10, 11 e 13 para Bruno, Carla e Diego. Cada pessoa cria
 
 Para testar também o papel reader, emita um token adicional com `--role reader`, configure uma identidade separada com `HIVE_ROLE=reader` e remova `HIVE_DATA_DIR`/`HIVE_WRITER_APPROVAL_ID`. Use outra configuração/launcher; não troque o papel de um writer já registrado. A ingestão deve ser negada e `ingest_workspace` não deve aparecer no MCP reader.
 
-Depois da calibração, siga o [ensaio de quatro pessoas](docs/operations/four-person-trial.md): dois grupos, dois programas autorizados e troca de contexto. Exporte `audit report` de cada computador; a auditoria é local, não centralizada automaticamente no servidor.
+Depois da calibração, siga o [ensaio de quatro pessoas](../operations/four-person-trial.md): dois grupos, dois programas autorizados e troca de contexto. Exporte `audit report` de cada computador; a auditoria é local, não centralizada automaticamente no servidor.
 
 ```bash
 "$HOME/hive-teste/bin/hive-teste" audit report --since=2026-09-18 \
@@ -636,7 +638,7 @@ O helper aceita de 1 a 168 horas; ajuste a duração ao ensaio e planeje as reno
 
 Para retirar totalmente uma pessoa, revogue seus tokens, remova sua chave pública da conta de túnel e encerre as conexões SSH já abertas dessa conta. Confirme que outra pessoa continua funcionando. Os documentos publicados permanecem até uma remoção explícita.
 
-No servidor, para acompanhar ou reiniciar:
+No servidor, para acompanhar ou reiniciar uma instalação manual deste laboratório:
 
 ```bash
 cd /opt/hive-test
@@ -645,7 +647,7 @@ docker compose -p hive-server -f deploy/qdrant-server.compose.yml logs --tail 10
 docker compose -p hive-server -f deploy/qdrant-server.compose.yml restart qdrant
 ```
 
-O certificado TLS deste roteiro vence em 90 dias. Renove antes do vencimento; não regenere a CA a cada reinício. Mantenha documentos e backup fora do servidor antes de usar dados insubstituíveis. O [runbook de backup](docs/operations/backup-recovery.md) cobre o par dados/controle; preserve também separadamente a collection `hive_device_access` e os segredos administrativos necessários à recuperação dessa implantação. Volume persistente não é backup.
+O certificado TLS deste roteiro vence em 90 dias. Renove antes do vencimento; não regenere a CA a cada reinício. Mantenha documentos e backup fora do servidor antes de usar dados insubstituíveis. O [runbook de backup](../operations/backup-recovery.md) cobre o par dados/controle; preserve também separadamente a collection `hive_device_access` e os segredos administrativos necessários à recuperação dessa implantação. Volume persistente não é backup.
 
 ## 16. Diagnóstico rápido
 
@@ -664,4 +666,4 @@ O certificado TLS deste roteiro vence em 90 dias. Renove antes do vencimento; n�
 | `tomllib` não encontrado | Launcher requer Python 3.11 ou superior. |
 | MCP não conecta, mas CLI funciona | Caminho absoluto, Python no ambiente do aplicativo e processo/túnel ativos. |
 
-Este roteiro prepara o laboratório e os testes iniciais. O aceite operacional completo continua dependente da execução real, incluindo compartilhamento entre máquinas, revogação e restauração. O [guia canônico de servidor](docs/operations/server-multiuser-guide.md) detalha a implantação geral.
+Este roteiro prepara o laboratório e os testes iniciais. O aceite operacional completo continua dependente da execução real, incluindo compartilhamento entre máquinas, revogação e restauração. O [guia canônico de servidor](../operations/server-multiuser-guide.md) detalha a implantação geral.

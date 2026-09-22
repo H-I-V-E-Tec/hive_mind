@@ -129,6 +129,11 @@ def provision(client, collection, access_collection, dimension):
                        {"field_name": field, "field_schema": "keyword"})
 
 
+def health(client):
+    client.request("GET", "/collections")
+    return {"healthy": True}
+
+
 def encode_jwt(key, claims):
     def encoded(value):
         raw = json.dumps(value, separators=(",", ":")).encode()
@@ -181,6 +186,7 @@ def main():
     initialize.add_argument("--directory", default="/srv/hive-private")
     create = sub.add_parser("provision", help="create or validate the three collections")
     create.add_argument("--dimension", type=int, required=True)
+    sub.add_parser("health", help="verify authenticated TLS access to Qdrant")
     token = sub.add_parser("issue", help="issue one credential to a private new file")
     token.add_argument("--device-id", type=identifier, required=True)
     token.add_argument("--role", choices=("writer", "reader"), required=True)
@@ -209,7 +215,9 @@ def main():
             if args.access_collection in (args.collection, args.collection + "__control"):
                 raise AdminError("revocation collection must be separate from Hive collections")
             client = Qdrant(args.url, read_key(args.key_file), args.ca_file)
-            if args.operation == "provision":
+            if args.operation == "health":
+                result = health(client)
+            elif args.operation == "provision":
                 provision(client, args.collection, args.access_collection, args.dimension)
                 result = {"provisioned": True}
             elif args.operation == "issue":

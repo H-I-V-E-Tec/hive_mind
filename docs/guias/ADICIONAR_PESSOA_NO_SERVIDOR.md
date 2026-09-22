@@ -4,7 +4,7 @@ A instância já está pronta. Use este roteiro a cada nova pessoa: criar a cont
 
 **Fluxo escolhido para este teste: entrega privada por pessoa.** O administrador emite e entrega `writer.jwt` individualmente; o participante salva o arquivo em `hive_instance/config/` e executa o inicializador. A mesma `ca.crt` acompanha cada entrega. O certificado da CA é público, mas sua origem/impressão digital precisa ser conferida; o JWT é a credencial secreta.
 
-O download automático pode ser implementado com autenticação e autorização por destinatário. Para o grupo atual, a entrega privada aproveita o inicializador existente e evita criar um serviço de distribuição de credenciais. Apenas informar o nome não autentica o destinatário. A chave administrativa do Qdrant permanece com o operador; os participantes usam tokens limitados às collections do Hive, conforme o modelo de [acesso granular do Qdrant](https://qdrant.tech/documentation/security/#granular-access-api-keys).
+O binário agora é baixado automaticamente da release fixada e verificado pelo inicializador. Credenciais continuam em entrega privada: apenas informar o nome não autentica o destinatário. A chave administrativa do Qdrant permanece com o operador; os participantes usam tokens limitados às collections do Hive, conforme o modelo de [acesso granular do Qdrant](https://qdrant.tech/documentation/security/#granular-access-api-keys).
 
 Este guia foi ajustado após leitura de `../hive_instance/scripts/inicializar.sh`, `scripts/abrir-tunel.sh` e `bin/hive-teste`, em 18/09/2026. Na cópia local analisada, o inicializador **procura as credenciais no disco**, dentro de `hive_instance/config/`; ele não baixa CA/JWT do servidor. A busca remota desses arquivos ainda não aparece nessa versão do script.
 
@@ -13,6 +13,7 @@ Este guia foi ajustado após leitura de `../hive_instance/scripts/inicializar.sh
 | `inicializar.sh bruno` gera `bruno-laptop` e `teste-001-bruno-laptop`. | Emita o JWT para `bruno-laptop` e use exatamente `bruno` ao inicializar. |
 | Exige `config/writer.jwt` e `config/ca.crt` já presentes. | Entregue esses arquivos antes de executar a inicialização. |
 | Usa diretórios dentro da raiz de `hive_instance`. | O destino das credenciais é `hive_instance/config/`, não `~/hive-teste/config/`. |
+| Baixa a versão definida em `hive-release.json`. | Publique e fixe uma release assinada antes de entregar a instância. |
 | `abrir-tunel.sh` fixa `atlasgrid.site:20004`, usuário `ubuntu`. | A cópia administrativa usa essa porta. Para o participante, ajuste o usuário do túnel para `hive-bruno`. |
 | O nome passado ao inicializador não altera `abrir-tunel.sh`. | Esse ajuste do usuário SSH precisa ser feito separadamente na versão atual. |
 
@@ -214,7 +215,7 @@ O inicializador já fixa Hive, collection, papel writer, TLS e modelo; ele deriv
 bash scripts/inicializar.sh bruno
 ```
 
-Antes disso, confira se a cópia contém o executável `bin/hive-mind-<os>-<arch>` esperado pelo script. Na pasta local inspecionada nesta revisão havia apenas `bin/hive-teste`; faltavam os binários por plataforma. Sem o binário correspondente, o inicializador encerra antes de configurar as credenciais. Distribua uma compilação compatível com o SO/arquitetura da pessoa e a mesma revisão do Hive usada no ensaio.
+Antes disso, confira se `hive-release.json` aponta para uma release existente. O instalador detecta SO/arquitetura, baixa o asset correspondente e verifica seu SHA-256; não entregue nem versione executáveis manualmente. Em repositório privado, prepare `config/github-release.token` com acesso somente de leitura e modo `0600`.
 
 O inicializador checa Python 3.11+, tenta preparar o modelo quando Ollama está instalado, gera a configuração local e configura os clientes MCP. Ele não emite JWT, não registra o writer no Qdrant e não abre o túnel automaticamente.
 
