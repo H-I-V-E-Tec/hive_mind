@@ -78,6 +78,11 @@ class AdministrationTests(unittest.TestCase):
         self.assertEqual(client.calls[-1], ("POST", "/collections/device_access/points/delete?wait=true", {
             "filter": {"must": [{"key": "device_id", "match": {"value": "ana-laptop"}}]}}))
 
+    def test_health_uses_authenticated_collection_listing(self):
+        client = FakeQdrant()
+        self.assertEqual(admin.health(client), {"healthy": True})
+        self.assertEqual(client.calls, [("GET", "/collections", None)])
+
     def test_key_requires_private_regular_file(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "admin.key"

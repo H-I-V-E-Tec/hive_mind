@@ -29,6 +29,10 @@ func Start(version string) {
 
 	// Setup localized logs redirected away from stdout to keep MCP channel clean
 	log.SetOutput(os.Stderr)
+	if len(args) > 1 && args[1] == "version" {
+		printJSON(map[string]any{"version": Version, "source_revision": SourceRevision})
+		return
+	}
 	if len(args) > 1 && (args[1] == "help" || args[1] == "-h" || args[1] == "--help") {
 		printCLIHelp()
 		return
@@ -496,6 +500,7 @@ func printCLIHelp() {
 	fmt.Println()
 	fmt.Println("Commands:")
 	fmt.Println("  (no arguments)                 Starts the active MCP server.")
+	fmt.Println("  version                        Show release version and source revision as JSON.")
 	fmt.Println("  ingest [--prune]               Ingest HIVE_DATA_DIR; report per-file outcomes as JSON (partial failure: 15).")
 	fmt.Println("                                Prune expired pending deletes only after a successful sync.")
 	fmt.Println("  inventory <dir>                Offline JSON inventory of formats, sizes and byte-identical copies.")

@@ -2,6 +2,8 @@
 
 > **Guia canônico** de implantação multiusuário. A [variante Tailscale/Caddy](multi-machine-setup.md) é alternativa; para produção, siga este roteiro.
 
+> Releases novas usam o fluxo assinado de [entrega e deploy](delivery-and-deployment.md): o servidor promove bundles imutáveis com backup/health check/rollback e os clientes baixam o binário fixado pelo `hive_instance`. Os comandos manuais abaixo continuam explicando o bootstrap e a arquitetura, mas não devem ser usados para copiar binários entre repositórios.
+
 Este roteiro instala um Qdrant compartilhado em um servidor Linux e conecta clientes individuais por túnel SSH, com TLS e credenciais revogáveis. O MCP deste projeto usa **stdio local**: cada pessoa executa seu próprio binário Hive e Ollama; o banco é compartilhado. Não existe neste projeto uma URL HTTP/SSE de MCP para publicar no servidor.
 
 **Modelo de acesso (leia antes de prometer isolamento):** "multiusuário" aqui significa **um Qdrant compartilhado + N clientes stdio locais**. A identidade é o par `HIVE_DEVICE_ID` + JWT do Qdrant — **não** há RBAC por pessoa na camada MCP, nem OAuth/sessão. Um token `rw` concede acesso à collection inteira; `program_id`/`classification`/propriedade por writer são filtros/regras da aplicação, não barreiras criptográficas. Writers são **colegas confiáveis, não tenants isolados**. Equipes que não podem ler os dados umas das outras precisam de pares de collections e tokens separados (ver seção 1).
@@ -62,8 +64,10 @@ openssl x509 -req -in /srv/hive-private/server.csr \
 chmod 600 /srv/hive-private/ca.key /srv/hive-private/tls/server.key
 openssl verify -CAfile /srv/hive-private/ca.crt /srv/hive-private/tls/server.crt
 docker compose -p hive-server -f deploy/qdrant-server.compose.yml config --quiet
-docker compose -p hive-server -f deploy/qdrant-server.compose.yml up -d
-docker compose -p hive-server -f deploy/qdrant-server.compose.yml ps
+# Em produção, instale o bootstrap conforme delivery-and-deployment.md e promova:
+sudo /usr/local/sbin/hive-pull-release vX.Y.Z --initial
+docker compose -p hive-server \
+  -f /opt/hive-test/current/deploy/qdrant-server.compose.yml ps
 ss -lnt
 ```
 
@@ -81,7 +85,7 @@ Monitore a validade do certificado e renove antes dos 90 dias, mantendo os mesmo
 
 ## 3. Preparar embeddings e provisionar collections
 
-Na máquina do primeiro writer, compile a mesma revisão do projeto que será distribuída aos demais. São necessários Go 1.25+ e compilador C/C++ para CGO/tree-sitter:
+Na máquina do primeiro writer, use preferencialmente o `hive_instance`, fixando uma release publicada e assinada. O instalador baixa o asset adequado e verifica o checksum. A compilação abaixo fica reservada ao desenvolvimento da revisão candidata; não copie seu resultado manualmente para o repositório cliente. São necessários Go 1.25+ e compilador C/C++ para CGO/tree-sitter:
 
 ```bash
 go mod download
