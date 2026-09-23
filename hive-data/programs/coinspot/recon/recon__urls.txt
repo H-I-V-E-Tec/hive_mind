@@ -41635,7 +41635,7 @@ https://www.coinspot.com.au/pegorder/trx
 https://www.coinspot.com.au/pegorder/usdt
 https://www.coinspot.com.au/pegorder/xrp
 https://www.coinspot.com.au/poli/cancel
-https://www.coinspot.com.au/poli/cancel?token=n0RU9Wdx3VsQid%2fCZo%2bdE%2fYwAbvzJRgh
+https://www.coinspot.com.au/poli/cancel?token=REDACTED
 https://www.coinspot.com.au/press
 https://www.coinspot.com.au/privacy
 https://www.coinspot.com.au/privacy%5C
