@@ -6,6 +6,8 @@ import (
 	"errors"
 	"path/filepath"
 	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type SyncOutcome string
@@ -137,15 +139,9 @@ func (iw *IngestionWorker) IngestPathReport(ctx context.Context, absPath string)
 }
 
 // Tool failures use an MCP result with isError so the caller retains the report.
-func ingestionMCPResponse(id json.RawMessage, report IngestionReport) map[string]any {
+func ingestionToolResult(report IngestionReport) *mcp.CallToolResult {
 	encoded, _ := json.Marshal(report) // Only JSON-safe scalar/struct fields.
-	return map[string]any{
-		"jsonrpc": "2.0", "id": id,
-		"result": map[string]any{
-			"isError": !report.OK,
-			"content": []map[string]any{{"type": "text", "text": string(encoded)}},
-		},
-	}
+	return &mcp.CallToolResult{IsError: !report.OK, Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}
 }
 
 func (iw *IngestionWorker) syncReportPath(path string) string {

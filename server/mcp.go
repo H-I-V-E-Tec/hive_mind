@@ -7,243 +7,154 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// --- Enhanced MCP Protocol Structural Blocks ---
-type MCPRequest struct {
-	JSONRPC string          `json:"jsonrpc"`
-	Method  string          `json:"method"`
-	ID      json.RawMessage `json:"id,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-}
+// The MCP protocol layer (handshake, version negotiation, framing and request
+// dispatch) is delegated to the official SDK. This file only declares the Hive
+// tools and keeps their strict argument decoding and error codes.
 
-type CallToolParams struct {
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
-}
+const mcpServerName = "go-qdrant-sync-mcp"
 
 func (iw *IngestionWorker) ListenToMCPClient(ctx context.Context) {
-	dec := json.NewDecoder(os.Stdin)
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-			var req MCPRequest
-			if err := dec.Decode(&req); err != nil {
-				if err == io.EOF {
-					return
-				}
-				continue
-			}
-			// Route base protocol signals (e.g. initialize, tools/list)
-			iw.handleMCPMethod(req)
-		}
+	if err := iw.newMCPServer().Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
+		log.Printf("MCP session ended: %v", err)
 	}
 }
 
-func (iw *IngestionWorker) handleMCPMethod(req MCPRequest) {
-	// 1. Connection Handshake Protocol Block
-	if req.Method == "initialize" {
-		response := map[string]interface{}{
-			"jsonrpc": "2.0",
-			"id":      req.ID,
-			"result": map[string]interface{}{
-				"protocolVersion": "2024-11-05",
-				"capabilities": map[string]interface{}{
-					"tools": map[string]interface{}{},
-				},
-				"serverInfo": map[string]string{
-					"name":    "go-qdrant-sync-mcp",
-					"version": Version,
-				},
-			},
+func (iw *IngestionWorker) newMCPServer() *mcp.Server {
+	server := mcp.NewServer(&mcp.Implementation{Name: mcpServerName, Version: Version}, nil)
+	for _, spec := range iw.availableTools() {
+		tool := &mcp.Tool{
+			Name:        spec["name"].(string),
+			Description: spec["description"].(string),
+			InputSchema: spec["inputSchema"],
 		}
-		out, _ := json.Marshal(response)
-		fmt.Println(string(out))
-		return
+		if output, ok := spec["outputSchema"]; ok {
+			tool.OutputSchema = output
+		}
+		server.AddTool(tool, iw.toolHandler(tool.Name))
 	}
+	return server
+}
 
-	// 2. Capabilities Protocol Declaration Block
-	if req.Method == "tools/list" {
-		tools := iw.availableTools()
-		response := map[string]interface{}{
-			"jsonrpc": "2.0",
-			"id":      req.ID,
-			"result": map[string]interface{}{
-				"tools": tools,
-			},
-		}
-		out, _ := json.Marshal(response)
-		fmt.Println(string(out))
-		return
-	}
-
-	// 3. Execution Processing Block (The Upgrade)
-	if req.Method == "tools/call" {
-		var params CallToolParams
-		if err := json.Unmarshal(req.Params, &params); err != nil {
-			iw.sendMCPError(req.ID, -32602, "Invalid tool call parameters")
-			return
-		}
-
-		if params.Name == "hive_search" {
+func (iw *IngestionWorker) toolHandler(name string) mcp.ToolHandler {
+	switch name {
+	case "hive_search":
+		return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args HiveSearchArguments
-			if err := decodeStrictJSON(params.Arguments, &args); err != nil {
-				iw.sendMCPError(req.ID, -32602, "Invalid search arguments format")
-				return
+			if err := decodeStrictJSON(req.Params.Arguments, &args); err != nil {
+				return nil, mcpError(jsonrpc.CodeInvalidParams, "Invalid search arguments format")
 			}
 			if _, _, err := iw.validateHiveSearch(args); err != nil {
-				iw.sendMCPError(req.ID, -32602, err.Error())
-				return
+				return nil, mcpError(jsonrpc.CodeInvalidParams, err.Error())
 			}
-
-			go func() {
-				searchResponse, err := iw.HiveSearch(context.Background(), args)
-				if err != nil {
-					if isSearchValidationError(err) {
-						iw.sendMCPError(req.ID, -32602, err.Error())
-						return
-					}
-					log.Printf("Hive search failed: %v", err)
-					iw.sendMCPError(req.ID, -32603, "Search execution failed")
-					return
+			searchResponse, err := iw.HiveSearch(ctx, args)
+			if err != nil {
+				if isSearchValidationError(err) {
+					return nil, mcpError(jsonrpc.CodeInvalidParams, err.Error())
 				}
-				summary, _ := json.Marshal(map[string]interface{}{"results_count": len(searchResponse.Results), "truncated": searchResponse.Truncated})
-				response := map[string]interface{}{
-					"jsonrpc": "2.0",
-					"id":      req.ID,
-					"result": map[string]interface{}{
-						"structuredContent": searchResponse,
-						"content": []map[string]interface{}{
-							{
-								"type": "text",
-								"text": string(summary),
-							},
-						},
-					},
-				}
-				out, _ := json.Marshal(response)
-				fmt.Println(string(out))
-			}()
-		} else if params.Name == "hive_get_context" {
+				log.Printf("Hive search failed: %v", err)
+				return nil, mcpError(jsonrpc.CodeInternalError, "Search execution failed")
+			}
+			return structuredResult(searchResponse, map[string]any{"results_count": len(searchResponse.Results), "truncated": searchResponse.Truncated}), nil
+		}
+	case "hive_get_context":
+		return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args HiveContextArguments
-			if err := decodeStrictJSON(params.Arguments, &args); err != nil {
-				iw.sendMCPError(req.ID, -32602, "Invalid context arguments format")
-				return
+			if err := decodeStrictJSON(req.Params.Arguments, &args); err != nil {
+				return nil, mcpError(jsonrpc.CodeInvalidParams, "Invalid context arguments format")
 			}
 			if _, _, _, err := iw.validateHiveContext(args); err != nil {
-				iw.sendMCPError(req.ID, -32602, err.Error())
-				return
+				return nil, mcpError(jsonrpc.CodeInvalidParams, err.Error())
 			}
-			go func() {
-				contextResponse, err := iw.HiveGetContext(context.Background(), args)
-				if err != nil {
-					if isSearchValidationError(err) {
-						iw.sendMCPError(req.ID, -32602, err.Error())
-						return
-					}
-					log.Printf("Hive context failed: %v", err)
-					iw.sendMCPError(req.ID, -32603, "Context assembly failed")
-					return
+			contextResponse, err := iw.HiveGetContext(ctx, args)
+			if err != nil {
+				if isSearchValidationError(err) {
+					return nil, mcpError(jsonrpc.CodeInvalidParams, err.Error())
 				}
-				summary, _ := json.Marshal(map[string]interface{}{"scope": contextResponse.Scope.Status, "items_count": len(contextResponse.Items), "truncated": contextResponse.Truncated})
-				response := map[string]interface{}{
-					"jsonrpc": "2.0", "id": req.ID,
-					"result": map[string]interface{}{
-						"structuredContent": contextResponse,
-						"content":           []map[string]interface{}{{"type": "text", "text": string(summary)}},
-					},
-				}
-				out, _ := json.Marshal(response)
-				fmt.Println(string(out))
-			}()
-		} else if params.Name == "hive_list_targets" {
+				log.Printf("Hive context failed: %v", err)
+				return nil, mcpError(jsonrpc.CodeInternalError, "Context assembly failed")
+			}
+			return structuredResult(contextResponse, map[string]any{"scope": contextResponse.Scope.Status, "items_count": len(contextResponse.Items), "truncated": contextResponse.Truncated}), nil
+		}
+	case "hive_list_targets":
+		return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			var args HiveListTargetsArguments
-			if err := decodeStrictJSON(params.Arguments, &args); err != nil {
-				iw.sendMCPError(req.ID, -32602, "Invalid target catalog arguments format")
-				return
+			if err := decodeStrictJSON(req.Params.Arguments, &args); err != nil {
+				return nil, mcpError(jsonrpc.CodeInvalidParams, "Invalid target catalog arguments format")
 			}
 			if _, _, err := validateHiveListTargets(args); err != nil {
-				iw.sendMCPError(req.ID, -32602, err.Error())
-				return
+				return nil, mcpError(jsonrpc.CodeInvalidParams, err.Error())
 			}
-			go func() {
-				catalog, err := iw.HiveListTargets(context.Background(), args)
-				if err != nil {
-					log.Printf("Hive target catalog failed: %v", err)
-					iw.sendMCPError(req.ID, -32603, "Target catalog failed")
-					return
-				}
-				summary, _ := json.Marshal(map[string]interface{}{"targets_count": len(catalog.Targets), "unconfirmed_count": len(catalog.Unconfirmed), "truncated": catalog.Truncated})
-				response := map[string]interface{}{"jsonrpc": "2.0", "id": req.ID,
-					"result": map[string]interface{}{"structuredContent": catalog, "content": []map[string]interface{}{{"type": "text", "text": string(summary)}}}}
-				out, _ := json.Marshal(response)
-				fmt.Println(string(out))
-			}()
-		} else if params.Name == "get_sync_status" {
-			iw.Mu.Lock()
-			status := "idle"
-			if len(iw.PendingFiles) > 0 || iw.ActiveSyncs > 0 {
-				status = "syncing"
+			catalog, err := iw.HiveListTargets(ctx, args)
+			if err != nil {
+				log.Printf("Hive target catalog failed: %v", err)
+				return nil, mcpError(jsonrpc.CodeInternalError, "Target catalog failed")
 			}
-
-			pendingList := []string{}
-			for p := range iw.PendingFiles {
-				pendingList = append(pendingList, p)
-			}
-
-			pendingCount := len(iw.PendingFiles)
-			activeCount := iw.ActiveSyncs
-			totalCount := iw.TotalSynced
-			iw.Mu.Unlock()
-
-			// Format output nicely in Markdown
-			var sb strings.Builder
-			sb.WriteString("### 🔄 Code Ingestion Sync Status\n\n")
-			sb.WriteString(fmt.Sprintf("- **Status:** `%s`\n", status))
-			sb.WriteString(fmt.Sprintf("- **Queue Size (Debouncing):** `%d`\n", pendingCount))
-			sb.WriteString(fmt.Sprintf("- **Active Indexing Threads:** `%d`\n", activeCount))
-			sb.WriteString(fmt.Sprintf("- **Lifetime Synced Files:** `%d`\n", totalCount))
-
-			if len(pendingList) > 0 {
-				sb.WriteString("\n#### ⏳ Files Currently in Debounce Queue:\n")
-				for _, p := range pendingList {
-					sb.WriteString(fmt.Sprintf("- `%s`\n", p))
-				}
-			}
-
-			response := map[string]interface{}{
-				"jsonrpc": "2.0",
-				"id":      req.ID,
-				"result": map[string]interface{}{
-					"content": []map[string]interface{}{
-						{
-							"type": "text",
-							"text": sb.String(),
-						},
-					},
-				},
-			}
-			out, _ := json.Marshal(response)
-			fmt.Println(string(out))
-		} else if params.Name == "ingest_workspace" {
-			if !iw.Cfg.IsWriter() {
-				iw.sendMCPError(req.ID, -32601, "Requested tool execution target not found")
-				return
-			}
-			go func() {
-				report := iw.IngestWorkspaceReport(context.Background(), false)
-				out, _ := json.Marshal(ingestionMCPResponse(req.ID, report))
-				fmt.Println(string(out))
-			}()
-		} else {
-			iw.sendMCPError(req.ID, -32601, "Requested tool execution target not found")
+			return structuredResult(catalog, map[string]any{"targets_count": len(catalog.Targets), "unconfirmed_count": len(catalog.Unconfirmed), "truncated": catalog.Truncated}), nil
 		}
-		return
+	case "get_sync_status":
+		return func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return textResult(iw.syncStatusMarkdown()), nil
+		}
+	case "ingest_workspace":
+		return func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if !iw.Cfg.IsWriter() {
+				return nil, mcpError(jsonrpc.CodeMethodNotFound, "Requested tool execution target not found")
+			}
+			return ingestionToolResult(iw.IngestWorkspaceReport(ctx, false)), nil
+		}
 	}
+	panic(fmt.Sprintf("MCP tool %q has no handler", name))
+}
+
+func (iw *IngestionWorker) syncStatusMarkdown() string {
+	iw.Mu.Lock()
+	status := "idle"
+	if len(iw.PendingFiles) > 0 || iw.ActiveSyncs > 0 {
+		status = "syncing"
+	}
+	pendingList := []string{}
+	for p := range iw.PendingFiles {
+		pendingList = append(pendingList, p)
+	}
+	pendingCount := len(iw.PendingFiles)
+	activeCount := iw.ActiveSyncs
+	totalCount := iw.TotalSynced
+	iw.Mu.Unlock()
+
+	var sb strings.Builder
+	sb.WriteString("### 🔄 Code Ingestion Sync Status\n\n")
+	sb.WriteString(fmt.Sprintf("- **Status:** `%s`\n", status))
+	sb.WriteString(fmt.Sprintf("- **Queue Size (Debouncing):** `%d`\n", pendingCount))
+	sb.WriteString(fmt.Sprintf("- **Active Indexing Threads:** `%d`\n", activeCount))
+	sb.WriteString(fmt.Sprintf("- **Lifetime Synced Files:** `%d`\n", totalCount))
+	if len(pendingList) > 0 {
+		sb.WriteString("\n#### ⏳ Files Currently in Debounce Queue:\n")
+		for _, p := range pendingList {
+			sb.WriteString(fmt.Sprintf("- `%s`\n", p))
+		}
+	}
+	return sb.String()
+}
+
+// structuredResult keeps the existing wire shape: the full payload as
+// structuredContent and only a short JSON summary as text content.
+func structuredResult(payload any, summary map[string]any) *mcp.CallToolResult {
+	encoded, _ := json.Marshal(summary)
+	return &mcp.CallToolResult{StructuredContent: payload, Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}
+}
+
+func textResult(text string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+}
+
+func mcpError(code int64, message string) error {
+	return &jsonrpc.Error{Code: code, Message: message}
 }
 
 func (iw *IngestionWorker) availableTools() []map[string]interface{} {
@@ -469,18 +380,4 @@ func decodeStrictJSON(raw json.RawMessage, target any) error {
 		return fmt.Errorf("trailing JSON value")
 	}
 	return nil
-}
-
-// Helper tool to safely write standardized JSON-RPC protocol error contexts
-func (iw *IngestionWorker) sendMCPError(id json.RawMessage, code int, message string) {
-	response := map[string]interface{}{
-		"jsonrpc": "2.0",
-		"id":      id,
-		"error": map[string]interface{}{
-			"code":    code,
-			"message": message,
-		},
-	}
-	out, _ := json.Marshal(response)
-	fmt.Println(string(out))
 }

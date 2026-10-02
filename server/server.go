@@ -227,6 +227,21 @@ func Start(version string) {
 			fmt.Println("Document tombstoned and removed.")
 			return
 		case "scope":
+			if len(args) >= 3 && strings.ToLower(args[2]) == "status" {
+				if len(args) != 4 && !(len(args) == 5 && args[4] == "--json") {
+					fmt.Fprintln(os.Stderr, "Usage: qdrant-mcp-server scope status <program_id> [--json]")
+					os.Exit(ExitUsage)
+				}
+				client, worker := mustCreateWorker(cfg)
+				defer client.Close()
+				defer worker.Close()
+				status, err := worker.ScopeStatus(context.Background(), args[3])
+				if err != nil {
+					failCommand(client, worker, "scope status", err)
+				}
+				printJSON(status)
+				return
+			}
 			if !cfg.IsWriter() {
 				fmt.Fprintln(os.Stderr, "authorization error: scope operations require HIVE_ROLE=writer")
 				os.Exit(12)

@@ -249,21 +249,20 @@ func TestIngestionMCPResultIncludesReportOnFailure(t *testing.T) {
 	writeNote(t, root, "programs/acme/valid.txt", "observation")
 	writeNote(t, root, "programs/acme/empty.txt", "")
 	report := worker.IngestWorkspaceReport(context.Background(), false)
-	encoded, err := json.Marshal(ingestionMCPResponse(json.RawMessage(`42`), report))
+	encoded, err := json.Marshal(ingestionToolResult(report))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var wire struct {
-		ID     int `json:"id"`
 		Result struct {
 			IsError bool                          `json:"isError"`
 			Content []struct{ Type, Text string } `json:"content"`
-		} `json:"result"`
+		}
 	}
-	if err := json.Unmarshal(encoded, &wire); err != nil {
+	if err := json.Unmarshal(encoded, &wire.Result); err != nil {
 		t.Fatal(err)
 	}
-	if wire.ID != 42 || !wire.Result.IsError || len(wire.Result.Content) != 1 || wire.Result.Content[0].Type != "text" {
+	if !wire.Result.IsError || len(wire.Result.Content) != 1 || wire.Result.Content[0].Type != "text" {
 		t.Fatalf("invalid MCP tool failure: %s", encoded)
 	}
 	var received IngestionReport

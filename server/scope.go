@@ -569,3 +569,50 @@ func (iw *IngestionWorker) activeScopeRevision(ctx context.Context, programID st
 	revision, _, err := iw.resolveActiveScope(ctx, programID)
 	return revision, err
 }
+
+// ScopeStatusReport is the read-only scope contract for local consumers such as
+// hive_burp. It carries the approved rules so a consumer can decide each asset
+// without a local scope.json. Anything other than "approved" denies capture.
+type ScopeStatusReport struct {
+	SchemaVersion int               `json:"schema_version"`
+	ProgramID     string            `json:"program_id"`
+	Status        string            `json:"status"`
+	ScopeRevision string            `json:"scope_revision"`
+	Rules         []ScopeStatusRule `json:"rules"`
+}
+
+type ScopeStatusRule struct {
+	Action    string `json:"action"`
+	AssetType string `json:"asset_type"`
+	Value     string `json:"value"`
+}
+
+// ScopeStatus never writes: unlike resolveActiveScope it does not create or
+// invalidate approval records, so readers may call it. It trusts only the
+// published approval record and the manifest reconstructed from that revision.
+func (iw *IngestionWorker) ScopeStatus(ctx context.Context, programID string) (ScopeStatusReport, error) {
+	if !validIdentifier(programID, 64) {
+		return ScopeStatusReport{}, errors.New("invalid program_id")
+	}
+	unapproved := ScopeStatusReport{SchemaVersion: 1, ProgramID: programID, Status: "unapproved", ScopeRevision: "unapproved", Rules: []ScopeStatusRule{}}
+	rows, err := iw.controlRows(ctx, "scope_approval", programID)
+	if err != nil {
+		return ScopeStatusReport{}, err
+	}
+	if len(rows) != 1 || payloadString(rows[0].Payload, "status", "") != "approved" {
+		return unapproved, nil
+	}
+	revision := payloadString(rows[0].Payload, "scope_revision", "")
+	if len(revision) != 64 {
+		return ScopeStatusReport{}, errors.New("invalid approved scope revision")
+	}
+	manifest, err := iw.reconstructApprovedScope(ctx, programID, revision)
+	if err != nil {
+		return ScopeStatusReport{}, err
+	}
+	report := ScopeStatusReport{SchemaVersion: 1, ProgramID: programID, Status: "approved", ScopeRevision: revision, Rules: make([]ScopeStatusRule, 0, len(manifest.Rules))}
+	for _, rule := range manifest.Rules {
+		report.Rules = append(report.Rules, ScopeStatusRule{Action: rule.Action, AssetType: rule.normalized.Type, Value: rule.normalized.Value})
+	}
+	return report, nil
+}
