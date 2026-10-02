@@ -58,4 +58,8 @@ __pycache__/
 audit-*.jsonl
 backup-*-prepared.json
 backup-*-completed.json
+# Relatórios de avaliação de modelos (HIVE_EVAL_OUT) e modelos baixados.
+eval-reports/
+*.eval.json
+*.gguf
 .DS_Store

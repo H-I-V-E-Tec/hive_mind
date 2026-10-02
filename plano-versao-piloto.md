@@ -17,28 +17,36 @@ Data: 2026-10-02. Reúne as alterações no hive_mind decididas na revisão de t
 
 O `../hive_instance/scripts/hive.py` só repassa `validate`, `status` e `ingest` ao binário. O hive_burp vai chamar `hive scope status <program_id> --json`. Acrescentar `scope` à lista de comandos delegados (linha do `delegate`), com teste. Mudança pequena, no outro repositório.
 
-### 2. Avaliar o modelo de embeddings
+### 2. Modelo de embeddings: avaliado em 2026-10-02
 
-O acervo é pequeno, então reindexar custa pouco. O ganho precisa ser medido mesmo assim, porque a troca afeta hive_mind e hive_atlas ao mesmo tempo.
+**Resultado: todos os modelos multilíngues superam com folga o `nomic-embed-text` atual. Recomendação: `qwen3-embedding:0.6b`.** A troca não foi aplicada: ela exige recriar as collections de produção do hive_mind e do hive_atlas juntas, e isso é uma decisão de operação.
 
-**Por que avaliar:** `nomic-embed-text` (v1, 768 dimensões) foi treinado sobretudo em inglês, e as notas da HIVE misturam português e inglês.
+**Como foi medido.** Um teste temporário usou o Ollama local de verdade com o Qdrant em memória dos testes. O teste e o corpus foram removidos depois da decisão. O corpus tinha 16 notas fictícias do programa `demo` (metade em português, metade em inglês) e 24 consultas parafraseadas; metade das consultas está no idioma oposto ao do documento relevante. Ollama 0.34.3, CPU de 8 núcleos, 11 GB de RAM.
 
-| Candidato no Ollama | Dimensões | Contexto | Observação |
-| --- | --- | --- | --- |
-| `nomic-embed-text` | 768 | 2.048 tokens no Ollama | Base atual |
-| `nomic-embed-text-v2-moe` | 768 | 512 tokens | Multilíngue; o contexto curto exige chunks menores que os 2.000 caracteres atuais |
-| `embeddinggemma` | 768 (reduzível) | 2.048 | Multilíngue, ~300M parâmetros |
-| `qwen3-embedding:0.6b` | até 1.024 (reduzível) | 32.768 | Multilíngue, mais pesado |
-| `bge-m3` | 1.024 | 8.192 | Multilíngue, mais pesado |
+Modo `dense` (o padrão de produção), sem prefixos de tarefa, que é como o cliente envia hoje:
 
-**Como medir:**
+| Modelo | Recall@1 | Recall@5 | MRR | Tamanho | Indexação (17 docs) |
+| --- | --- | --- | --- | --- | --- |
+| `nomic-embed-text` (atual) | 0,333 | 0,542 | 0,418 | 274 MB | 8,5 s |
+| `embeddinggemma` | 0,833 | 1,000 | 0,906 | 621 MB | 5,8 s |
+| `nomic-embed-text-v2-moe` | 0,917 | 1,000 | 0,958 | 957 MB | 20,9 s |
+| `qwen3-embedding:0.6b` | 0,958 | 1,000 | 0,979 | 639 MB | 18,1 s |
+| `bge-m3` | 1,000 | 1,000 | 1,000 | 1,2 GB | 11,8 s |
 
-1. Ampliar o corpus sintético `server/testdata/eval/` com notas e consultas em português e consultas que misturam os dois idiomas (hoje são 11 consultas, pouco para separar modelos).
-2. Criar um teste de avaliação ativado por variável de ambiente (por exemplo, `HIVE_EVAL_OLLAMA_MODEL`) que usa o Ollama local de verdade com o Qdrant em memória dos testes. Assim a avaliação não precisa de Qdrant real nem do acervo privado.
-3. Medir Recall@5, MRR, tempo de indexação e memória do Ollama para cada candidato. Incluir `python3 -m atlas.eval` do hive_atlas.
-4. **Regra de decisão:** trocar só se o candidato ganhar pelo menos 5 pontos de Recall@5 sem custo de memória que inviabilize o servidor. Se ganhar, trocar no hive_mind e no hive_atlas juntos, recriar as collections e registrar nome e digest do modelo em cada ponto.
+**Leitura:**
 
-Os modelos candidatos precisam ser baixados (`ollama pull`), centenas de MB cada.
+- O modelo atual acerta o documento certo em primeiro lugar em só um terço das consultas. Os candidatos acertam entre 83% e 100%. O ganho passa muito dos 5 pontos de Recall@5 exigidos pela regra de decisão.
+- Entre os três melhores, a diferença é de uma consulta em 24. O corpus é pequeno e satura em Recall@5, então o desempate é por custo. `qwen3-embedding:0.6b` tem quase a mesma qualidade do `bge-m3` com metade do tamanho e contexto de 32 mil tokens, sem risco de truncar os chunks de 2.000 caracteres. O `nomic-embed-text-v2-moe` só aceita 512 tokens, o que exigiria chunks menores.
+- Quando os embeddings forem para o servidor (serviço Mind), o tamanho pesa menos e o `bge-m3` vira opção. Vale repetir a avaliação com um corpus maior antes dessa troca.
+- **Prefixos de tarefa** (`search_query:` etc.) não trouxeram ganho: nomic v1 piorou (Recall@5 0,458), v2 e gemma ficaram iguais ou um pouco abaixo, qwen igual. O cliente pode continuar enviando o texto puro.
+- **Modo `hybrid` piorou em todos os modelos bons** (Recall@5 entre 0,71 e 0,88). Com consultas parafraseadas, o lado lexical não encontra termos em comum e a fusão RRF dilui o resultado denso. Manter `dense` como padrão; usar `hybrid` só para buscas por identificadores exatos.
+
+**Para aplicar a troca (operação, fora deste checkout):**
+
+1. Instalar o modelo no Ollama de cada cliente (`ollama pull qwen3-embedding:0.6b`) e trocar `EMBEDDING_MODEL` na configuração do `hive_instance`.
+2. Recriar as collections do hive_mind com a nova dimensão (1.024) e reingerir pelo writer.
+3. No hive_atlas, recriar `atlas_signals_v01`, repovoar com `python3 -m atlas.push` e rodar `python3 -m atlas.eval`.
+4. Verificar a busca com o modelo novo pelo harness de avaliação existente (`server/eval.go`).
 
 ### 3. Serviço Mind em Go
 
