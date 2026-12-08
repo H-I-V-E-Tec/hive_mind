@@ -21,7 +21,7 @@ ARG HIVE_SOURCE_REVISION=unknown
 RUN CGO_ENABLED=1 GOOS=linux go build -trimpath -ldflags="-s -w -X main.Version=${HIVE_VERSION} -X main.SourceRevision=${HIVE_SOURCE_REVISION}" -o hive .
 
 # --- Runtime Stage ---
-FROM alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 # Add CA certificates for secure connections (essential for HTTPS calls to Qdrant Cloud or external APIs)
 RUN apk add --no-cache ca-certificates tzdata
